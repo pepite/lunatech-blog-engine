@@ -1,114 +1,99 @@
 package controllers
 
-import javax.inject._
-import play.api._
-import play.api.mvc._
-import org.joda.time.{ DateTime, DateTimeZone }
-import models._
 import github4s.Github
-import github4s.jvm.Implicits._
-import scala.concurrent.Future
-import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.duration._
-import scala.concurrent.Await
 import github4s.Github._
+import github4s.jvm.Implicits._
+import models._
+import play.api._
+import play.api.cache.SyncCacheApi
+import play.api.http.HttpEntity
+import play.api.libs.json._
+import play.api.libs.ws._
+import play.api.mvc._
 import scalaj.http.HttpResponse
 
-import javax.inject.Inject
+import javax.inject._
+import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
-import scala.concurrent.duration._
-
-import play.api.mvc._
-import play.api.libs.ws._
-import play.api.http.HttpEntity
-
-import akka.actor.ActorSystem
-import akka.stream.ActorMaterializer
-import akka.stream.scaladsl._
-import akka.util.ByteString
-
-import scala.concurrent.ExecutionContext
-
 
 /**
  * This controller creates an `Action` to handle HTTP requests to the
  * application's home page.
  */
 @Singleton
-class HomeController @Inject()(cc: ControllerComponents, ws: WSClient, configuration: Configuration) extends AbstractController(cc) {
+class HomeController @Inject()(
+                                cc: ControllerComponents,
+                                ws: WSClient,
+                                configuration: Configuration,
+                                cache: SyncCacheApi
+                              ) extends AbstractController(cc) {
 
+  private val accessToken = configuration.get[String]("accessToken")
+  private val organization = configuration.get[String]("githubOrganisation")
+  private val repository = configuration.get[String]("githubRepository")
+  private val branch = configuration.get[String]("githubBranch")
+  private val background = configuration.get[String]("blogBackground")
+  private val perPage = configuration.get[Int]("blogsPerPage")
 
-  val accessToken = configuration.getString("accessToken")
-  val organization = configuration.getString("github_organisation").getOrElse("")
-  val repository = configuration.getString("github_repository").getOrElse("")
-  val branch = configuration.getString("github_branch")
-  val background = configuration.getString("background").getOrElse("https://lunatech.cdn.prismic.io/lunatech/c01fd6de48c3cdb8bda7247b0b94b84b14f3a488_kevin-horvat-1354011-unsplash.jpg")
-
-
-  /**
-   * Create an Action to render an HTML page.
-   *
-   * The configuration in the `routes` file means that this method
-   * will be called when the application receives a `GET` request with
-   * a path of `/`.
-   */
-  def index() = Action.async { implicit request: Request[AnyContent] =>
-
-      val getContents = Github(accessToken).repos.getContents(organization, repository, "posts", branch).execFuture[HttpResponse[String]]()
-
-      val x = getContents.flatMap { repo =>
-          repo match {
-            case Left(e) => {
-              Future(BadRequest(e.getMessage))
-            }
-            // Those are our blog post
-            case Right(r) => {
-              // Build our posts
-              val posts = r.result.map { d =>
-                val url = d.download_url.get
-                val name = url.slice(url.lastIndexOf("/"), url.lastIndexOf(".adoc"))
-                val request: WSRequest = ws.url(url)
-                val posts = request.get().flatMap { r =>
-                  val post = Post(s"/posts$name", s"https://raw.githubusercontent.com/${organization}/${repository}/${branch.getOrElse("master")}/media/${name}/background.png",
-                  r.body)
-                  val getUser = Github(accessToken).users.get(post.getAuthor).execFuture[HttpResponse[String]]()
-                  val postWithAuthor = getUser.map {
-                      case Left(e) => None
-                      case Right(r) => {
-                        val user = r.result
-                        val author = Author(user.login,
-                              user.avatar_url,
-                              user.html_url,
-                              user.name,
-                              user.email,
-                              user.company,
-                              user.blog,
-                              user.location,
-                              user.bio)
-
-                        Some((post, author))
-                      }
-                    }
-                  postWithAuthor
-                }
-              posts
-            }
-            Future.sequence(posts.toList).map { p =>
-              Ok(views.html.index(background, p.flatten))
-            }
-        }
-      }
-    }
-    x
+  private def slicePosts(posts: Seq[Post], page: Int): Seq[Post] = {
+    posts.slice((page - 1) * perPage, page * perPage)
   }
 
-    // read the blog post
+  /**
+   *
+   *
+   */
+  def index = Action.async { implicit request: Request[AnyContent] =>
+    val page = 1
+    cache.get[Seq[Post]]("posts") match {
+      case None =>
+        Future.successful(BadRequest("nothing in the cache"))
+      case Some(result) =>
+        Future.successful(Ok(views.html.index(background, slicePosts(result, page), perPage, "")))
+    }
+  }
 
-    def media(post: String, name: String) = Action.async { implicit request: Request[AnyContent] =>
+  def byTags(name: String) = Action.async { implicit request: Request[AnyContent] =>
+    cache.get[Seq[Post]]("tag-" + name) match {
+      case None =>
+        Future.successful(BadRequest("nothing in the cache"))
+      case Some(result) =>
+        Future.successful(Ok(views.html.index(background, result, -1, name)))
+    }
+  }
 
-      val request: WSRequest = ws.url(s"https://raw.githubusercontent.com/${organization}/${repository}/${branch.getOrElse("master")}/media/$post/$name")
-      // Make the request
-      request.withMethod("GET").stream().map { response =>
+  def byAuthor(name: String) = Action.async { implicit request: Request[AnyContent] =>
+    cache.get[Seq[Post]]("author-" + name) match {
+      case None =>
+        Future.successful(BadRequest("nothing in the cache"))
+      case Some(result) =>
+        Future.successful(Ok(views.html.index(background, result, -1, name)))
+    }
+  }
+
+  def posts(page: Int) = Action.async { implicit request: Request[AnyContent] =>
+    cache.get[Seq[Post]]("posts") match {
+      case None =>
+        Future.successful(BadRequest("nothing in the cache"))
+      case Some(result) =>
+        Future.successful(Ok(Json.toJson(slicePosts(result, page).map(_.toJson))))
+    }
+  }
+
+  def feed() = Action.async { implicit request: Request[AnyContent] =>
+    cache.get[Seq[Post]]("posts") match {
+      case None =>
+        Future.successful(BadRequest("nothing in the cache"))
+      case Some(result) =>
+        Future.successful(Ok(views.html.feed(result.slice(0, 30))).as("application/xml"))
+    }
+  }
+
+  def media(post: String, name: String) = Action.async { implicit request: Request[AnyContent] =>
+
+    val request: WSRequest = ws.url(s"https://raw.githubusercontent.com/${organization}/${repository}/${branch}/media/$post/$name")
+    // Make the request
+    request.withMethod("GET").stream().map { response =>
       // Check that the response was successful
       if (response.status == 200) {
 
@@ -129,31 +114,44 @@ class HomeController @Inject()(cc: ControllerComponents, ws: WSClient, configura
     }
   }
 
-  def view(name: String) = Action.async { implicit request: Request[AnyContent] =>
-      val request: WSRequest = ws.url(s"https://raw.githubusercontent.com/${organization}/${repository}/${branch.getOrElse("master")}/posts/${name}.adoc")
-      request.get().flatMap { r => {
-        val post = Post(s"/${name}", s"https://raw.githubusercontent.com/${organization}/${repository}/${branch.getOrElse("master")}/media/${name}/background.png",
-        r.body)
-        val getUser = Github(accessToken).users.get(post.getAuthor).execFuture[HttpResponse[String]]()
-        val x = getUser.map {
-            case Left(e) => BadRequest(e.getMessage)
-            case Right(r) => {
-              val user = r.result
-              val author = Author(user.login,
-                    user.avatar_url,
-                    user.html_url,
-                    user.name,
-                    user.email,
-                    user.company,
-                    user.blog,
-                    user.location,
-                    user.bio)
-
-              Ok(views.html.post(post, author))
-          }
+  def view(name: String): Action[AnyContent] = Action.async { implicit req: Request[AnyContent] =>
+    val request: WSRequest = ws.url(s"https://raw.githubusercontent.com/${organization}/${repository}/${branch}/posts/${name}.adoc")
+    request.get().flatMap { r => {
+      val post = Post(s"/${name}", s"https://raw.githubusercontent.com/${organization}/${repository}/${branch}/media/${name}/background.png", r.body)
+      if (post.title == null) {
+        Future(Ok(views.html.notFound()))
+      } else {
+        cache.get(post.authorName) match {
+          case None =>
+            val getUser = Github(Option(accessToken)).users.get(post.authorName).execFuture[HttpResponse[String]]()
+            getUser.map {
+              case Left(_) => Ok(views.html.post(post))
+              case Right(re) =>
+                val user = re.result
+                // TODO: cache author
+                val author = Author(
+                  user.login,
+                  user.avatar_url,
+                  user.html_url,
+                  user.name,
+                  user.email,
+                  user.company,
+                  user.blog,
+                  user.location,
+                  user.bio)
+                cache.set(post.authorName, author)
+                val postWithAuthor = Post(s"/${name}", s"https://raw.githubusercontent.com/${organization}/${repository}/${branch}/media/${name}/background.png",
+                  r.body, Some(author))
+                Ok(views.html.post(postWithAuthor))
+            }
+          case author =>
+            val postWithAuthor = Post(s"/${name}", s"https://raw.githubusercontent.com/${organization}/${repository}/${branch}/media/${name}/background.png",
+              r.body, author)
+            Future.successful(Ok(views.html.post(postWithAuthor)))
         }
-        x
+
       }
     }
+    }.recover { case e: Exception => e.printStackTrace(); Ok(views.html.notFound()) }
   }
 }

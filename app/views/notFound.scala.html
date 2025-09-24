@@ -1,0 +1,51 @@
+@import org.joda.time.{ DateTime, DateTimeZone }
+
+<!DOCTYPE html>
+<html lang="en">
+    @head(title = "Page 404 Not found")
+    <body id="not-found">
+        @header()
+        <main id="target">
+            <div class="lb_container-lg lb_not-found">
+                <div class="lb_not-found-logo">
+                    <div id="circle"></div>
+                    <div id="inner-circle"></div>
+                </div>
+                <div class="lb_not-found-text">
+                    <h1>Oh No!<br />error 404</h1>
+                    <p>The link you clicked may be broken or the page may have been removed.</p>
+                    <a class="lb_btn lb_secondary-btn" href=@routes.HomeController.index()>Back to home page</a>
+                </div>
+
+            </div>
+        </main>
+        @footer()
+
+        <script>
+            (function (i, s, o, g, r, a, m) {
+                i['GoogleAnalyticsObject'] = r;
+                i[r] = i[r] || function () {
+                    (i[r].q = i[r].q || []).push(arguments)
+                }, i[r].l = 1 * new Date();
+                a = s.createElement(o),
+                        m = s.getElementsByTagName(o)[0];
+                a.async = 1;
+                a.src = g;
+                m.parentNode.insertBefore(a, m)
+            })(window, document, 'script', '//www.google-analytics.com/analytics.js', 'ga');
+
+            ga('create', 'UA-56364023-3', 'auto');
+            ga('send', 'pageview');
+        </script>
+        <!-- Header scroll -->
+        <script>
+            $(window).on("scroll", function() {
+                if($(window).scrollTop() > 700) {
+                    $("header").addClass("scroll");
+                } else {
+                    $("header").removeClass("scroll");
+                }
+            });
+        </script>
+    </body>
+</html>

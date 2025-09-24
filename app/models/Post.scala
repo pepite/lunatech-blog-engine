@@ -1,29 +1,60 @@
 package models
 
-import org.joda.time.{ DateTime, DateTimeZone }
-import org.asciidoctor.Asciidoctor.Factory;
-import org.asciidoctor.Asciidoctor;
-import org.asciidoctor.ast.DocumentHeader;
+import org.asciidoctor.Asciidoctor.Factory
+import org.asciidoctor.ast.Document
+import org.asciidoctor.{Asciidoctor, Options}
+import org.joda.time.DateTime
+import play.api.libs.json._
 
-case class Post(slug: String, mainImage: String, content: String) {
-  val asciidoctor = Factory.create()
-  val header = asciidoctor.readDocumentHeader(content)
+import scala.jdk.CollectionConverters.ListHasAsScala
+import scala.util.Try
+import scala.util.control.Exception._
 
-  val pattern = "<p>(.*)</p>".r
+object Post {
+  implicit val postWrites: OWrites[Post] = Json.writes[Post]
+  val asciidoctor: Asciidoctor = Factory.create()
+}
 
-  def getFirstParagraph(): String = asciidoctor.convert(
+case class Post(slug: String, mainImage: String, content: String, author: Option[Author] = None) {
+
+  lazy val document: Document = Post.asciidoctor.load(content, Options.builder().build())
+
+  lazy val htmlContent: String = Post.asciidoctor.convert(
     content,
-    new java.util.HashMap[String, Object]()).slice(0, 160) + "..."
+    Options.builder().build())
 
-  def getContent(): String = asciidoctor.convert(
-      content,
-      new java.util.HashMap[String, Object]())
+  lazy val authorName: String = document.getAuthors.asScala.headOption.map(_.getFullName).getOrElse("")
 
-  def getAuthor(): String = header.getAuthor().getFullName()
+  lazy val authorsNames: Seq[String] = document.getAuthors.asScala.map(_.getFullName).toSeq
 
-  def getPublicationDate(): DateTime = new DateTime(header.getRevisionInfo().getDate())
+  lazy val publicationDate: DateTime = new DateTime(document.getRevisionInfo.getDate)
 
-  def getTitle(): String = header.getDocumentTitle().getMain()
+  lazy val title: String = document.getTitle
 
-  def getTags() = header.getAttributes().get("tags")
+  lazy val lang: String = allCatch.opt(document.getAttributes.get("lang").toString).getOrElse("en")
+
+  lazy val tags: Option[Array[String]] = allCatch.opt(document.getAttributes.get("tags").toString.drop(1).dropRight(1).split(",").map(_.stripLeading) :+ lang)
+
+  lazy val excerpt: String = Try(content.split("\n").toList
+    .dropWhile(_.nonEmpty)
+    .dropWhile(_.isEmpty)
+    .dropWhile(line => line.isEmpty || !line(0).isLetterOrDigit)
+    .head).getOrElse("")
+
+  def toJson: JsObject = {
+    JsObject(
+      Seq(
+        "publication_date" -> JsString(publicationDate.toString("dd MMM yyyy")),
+        "title" -> JsString(title),
+        "slug" -> JsString(slug),
+        "lang" -> JsString(lang),
+        "image_url" -> JsString(mainImage),
+        "author" -> JsString(author.flatMap(_.name).getOrElse(authorName)),
+        "authors" -> JsArray(authorsNames.map(JsString)),
+        "author_name" -> JsString(authorName),
+        "author_img" -> JsString(author.map(_.avatar_url).getOrElse("null")),
+        "tags" -> JsArray(tags.getOrElse(Array.empty).toSeq.map(JsString)),
+        "excerpt" -> JsString(excerpt)
+      ))
+  }
 }

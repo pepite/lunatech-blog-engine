@@ -1,2 +1,3 @@
-addSbtPlugin("com.typesafe.play" % "sbt-plugin" % "2.7.0")
-addSbtPlugin("org.foundweekends.giter8" % "sbt-giter8-scaffold" % "0.11.0")
+addSbtPlugin("org.playframework" % "sbt-plugin" % "3.0.9")
+addSbtPlugin("io.github.irundaia" % "sbt-sassify" % "1.5.2")
+ThisBuild / libraryDependencySchemes += "org.scala-lang.modules" %% "scala-xml" % VersionScheme.Always

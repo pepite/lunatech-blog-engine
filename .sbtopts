@@ -1,0 +1,5 @@
+-J-XX:MinHeapFreeRatio=10
+-J-XX:MaxHeapFreeRatio=20
+-J-Xmx2048m
+-J-XX:MaxMetaspaceSize=512m
+-J-XX:MetaspaceSize=512m
